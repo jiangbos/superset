@@ -558,40 +558,327 @@ def markdown(raw: str, markup_wrap: bool | None = False) -> str:
 
 
 def sanitize_svg_content(svg_content: str) -> str:
-    """Basic SVG protection - remove obvious XSS vectors, trust admin input otherwise.
+    """Sanitize SVG content using nh3 with an explicit allowlist.
 
-    Minimal protection approach that removes scripts and javascript: URLs while
-    preserving all legitimate SVG features. Assumes admin-provided content.
+    Uses the nh3 library for robust HTML sanitization instead of regex,
+    which is resistant to encoding tricks and edge-case bypasses.
 
     Args:
         svg_content: Raw SVG content string
 
     Returns:
-        str: SVG content with obvious XSS vectors removed
+        str: SVG content with all non-allowlisted elements/attributes removed
     """
     if not svg_content or not svg_content.strip():
         return ""
 
-    # Minimal protection: remove obvious malicious content, preserve all SVG features
-    content = re.sub(
-        r"<script[^>]*>.*?</script>", "", svg_content, flags=re.IGNORECASE | re.DOTALL
-    )
-    content = re.sub(r"javascript:", "", content, flags=re.IGNORECASE)
-    content = re.sub(r"data:[^;]*;[^,]*,.*javascript", "", content, flags=re.IGNORECASE)
+    safe_svg_tags = {
+        # SVG structural elements
+        "svg",
+        "g",
+        "defs",
+        "symbol",
+        "use",
+        # Shape elements
+        "circle",
+        "ellipse",
+        "line",
+        "path",
+        "polygon",
+        "polyline",
+        "rect",
+        # Text elements
+        "text",
+        "tspan",
+        "textPath",
+        # Gradient and paint elements
+        "linearGradient",
+        "radialGradient",
+        "stop",
+        "pattern",
+        "clipPath",
+        "mask",
+        # Animation elements
+        "animate",
+        "animateTransform",
+        "animateMotion",
+        "set",
+        # Filter elements
+        "filter",
+        "feBlend",
+        "feColorMatrix",
+        "feComponentTransfer",
+        "feComposite",
+        "feConvolveMatrix",
+        "feDiffuseLighting",
+        "feDisplacementMap",
+        "feDropShadow",
+        "feFlood",
+        "feGaussianBlur",
+        "feImage",
+        "feMerge",
+        "feMergeNode",
+        "feMorphology",
+        "feOffset",
+        "feSpecularLighting",
+        "feTile",
+        "feTurbulence",
+        "feDistantLight",
+        "fePointLight",
+        "feSpotLight",
+        "feFuncR",
+        "feFuncG",
+        "feFuncB",
+        "feFuncA",
+        # Descriptive elements
+        "title",
+        "desc",
+        "metadata",
+        # Marker
+        "marker",
+        # Image (safe with attribute restrictions below)
+        "image",
+    }
 
-    # Remove event handlers (simple catch-all approach)
-    content = re.sub(r"\bon\w+\s*=", "", content, flags=re.IGNORECASE)
+    safe_svg_attrs = {
+        "*": {
+            "id",
+            "class",
+            "style",
+            "transform",
+            "opacity",
+            "fill",
+            "fill-opacity",
+            "fill-rule",
+            "stroke",
+            "stroke-dasharray",
+            "stroke-dashoffset",
+            "stroke-linecap",
+            "stroke-linejoin",
+            "stroke-miterlimit",
+            "stroke-opacity",
+            "stroke-width",
+            "color",
+            "display",
+            "visibility",
+            "clip-path",
+            "clip-rule",
+            "mask",
+            "filter",
+            "flood-color",
+            "flood-opacity",
+            "lighting-color",
+            "stop-color",
+            "stop-opacity",
+            "color-interpolation",
+            "color-interpolation-filters",
+        },
+        "svg": {
+            "xmlns",
+            "xmlns:xlink",
+            "viewBox",
+            "width",
+            "height",
+            "preserveAspectRatio",
+            "x",
+            "y",
+        },
+        "circle": {"cx", "cy", "r"},
+        "ellipse": {"cx", "cy", "rx", "ry"},
+        "line": {"x1", "y1", "x2", "y2"},
+        "path": {"d"},
+        "polygon": {"points"},
+        "polyline": {"points"},
+        "rect": {"x", "y", "width", "height", "rx", "ry"},
+        "text": {
+            "x",
+            "y",
+            "dx",
+            "dy",
+            "text-anchor",
+            "dominant-baseline",
+            "font-family",
+            "font-size",
+            "font-weight",
+            "font-style",
+            "letter-spacing",
+            "text-decoration",
+        },
+        "tspan": {"x", "y", "dx", "dy"},
+        "textPath": {"href", "startOffset"},
+        "use": {"href", "xlink:href", "x", "y", "width", "height"},
+        "image": {"href", "xlink:href", "x", "y", "width", "height"},
+        "linearGradient": {
+            "gradientUnits",
+            "gradientTransform",
+            "x1",
+            "y1",
+            "x2",
+            "y2",
+            "spreadMethod",
+        },
+        "radialGradient": {
+            "gradientUnits",
+            "gradientTransform",
+            "cx",
+            "cy",
+            "r",
+            "fx",
+            "fy",
+            "spreadMethod",
+        },
+        "stop": {"offset"},
+        "pattern": {
+            "patternUnits",
+            "patternContentUnits",
+            "patternTransform",
+            "x",
+            "y",
+            "width",
+            "height",
+        },
+        "clipPath": {"clipPathUnits"},
+        "mask": {"maskUnits", "maskContentUnits", "x", "y", "width", "height"},
+        "marker": {
+            "markerWidth",
+            "markerHeight",
+            "refX",
+            "refY",
+            "orient",
+            "markerUnits",
+            "viewBox",
+            "preserveAspectRatio",
+        },
+        "filter": {
+            "filterUnits",
+            "primitiveUnits",
+            "x",
+            "y",
+            "width",
+            "height",
+        },
+        "animate": {
+            "attributeName",
+            "from",
+            "to",
+            "dur",
+            "begin",
+            "end",
+            "repeatCount",
+            "values",
+            "keyTimes",
+            "keySplines",
+            "calcMode",
+        },
+        "animateTransform": {
+            "attributeName",
+            "type",
+            "from",
+            "to",
+            "dur",
+            "begin",
+            "end",
+            "repeatCount",
+            "values",
+        },
+        "animateMotion": {"dur", "begin", "end", "repeatCount", "path", "keyPoints"},
+        "set": {"attributeName", "to", "begin", "dur", "end"},
+        "g": {"clip-path", "mask", "filter"},
+        "symbol": {"viewBox", "preserveAspectRatio"},
+        "feGaussianBlur": {"in", "stdDeviation", "result"},
+        "feOffset": {"in", "dx", "dy", "result"},
+        "feBlend": {"in", "in2", "mode", "result"},
+        "feColorMatrix": {"in", "type", "values", "result"},
+        "feComposite": {"in", "in2", "operator", "k1", "k2", "k3", "k4", "result"},
+        "feFlood": {"result"},
+        "feMerge": {"result"},
+        "feMergeNode": {"in"},
+        "feDropShadow": {"dx", "dy", "stdDeviation", "result"},
+        "feImage": {"href", "xlink:href", "result"},
+        "feMorphology": {"in", "operator", "radius", "result"},
+        "feDiffuseLighting": {
+            "in",
+            "surfaceScale",
+            "diffuseConstant",
+            "result",
+        },
+        "feSpecularLighting": {
+            "in",
+            "surfaceScale",
+            "specularConstant",
+            "specularExponent",
+            "result",
+        },
+        "feDistantLight": {"azimuth", "elevation"},
+        "fePointLight": {"x", "y", "z"},
+        "feSpotLight": {
+            "x",
+            "y",
+            "z",
+            "pointsAtX",
+            "pointsAtY",
+            "pointsAtZ",
+            "specularExponent",
+            "limitingConeAngle",
+        },
+        "feDisplacementMap": {
+            "in",
+            "in2",
+            "scale",
+            "xChannelSelector",
+            "yChannelSelector",
+            "result",
+        },
+        "feConvolveMatrix": {"in", "order", "kernelMatrix", "result"},
+        "feTile": {"in", "result"},
+        "feTurbulence": {
+            "baseFrequency",
+            "numOctaves",
+            "seed",
+            "stitchTiles",
+            "type",
+            "result",
+        },
+        "feComponentTransfer": {"in", "result"},
+        "feFuncR": {
+            "type",
+            "tableValues",
+            "slope",
+            "intercept",
+            "amplitude",
+            "exponent",
+            "offset",
+        },
+        "feFuncG": {
+            "type",
+            "tableValues",
+            "slope",
+            "intercept",
+            "amplitude",
+            "exponent",
+            "offset",
+        },
+        "feFuncB": {
+            "type",
+            "tableValues",
+            "slope",
+            "intercept",
+            "amplitude",
+            "exponent",
+            "offset",
+        },
+        "feFuncA": {
+            "type",
+            "tableValues",
+            "slope",
+            "intercept",
+            "amplitude",
+            "exponent",
+            "offset",
+        },
+    }
 
-    # Remove other suspicious patterns
-    content = re.sub(
-        r"<iframe[^>]*>.*?</iframe>", "", content, flags=re.IGNORECASE | re.DOTALL
-    )
-    content = re.sub(
-        r"<object[^>]*>.*?</object>", "", content, flags=re.IGNORECASE | re.DOTALL
-    )
-    content = re.sub(r"<embed[^>]*>", "", content, flags=re.IGNORECASE)
-
-    return content
+    return nh3.clean(svg_content, tags=safe_svg_tags, attributes=safe_svg_attrs)
 
 
 def sanitize_url(url: str) -> str:
